@@ -74,8 +74,14 @@ CREATE TABLE transactions (
   price NUMERIC(12,2) NOT NULL,
   realized_pnl NUMERIC(14,2),
   forced BOOLEAN DEFAULT FALSE,
+  client_order_id UUID,
+  request_hash TEXT,
+  response JSONB,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_user_client_order
+  ON transactions(user_id, client_order_id)
+  WHERE client_order_id IS NOT NULL;
 CREATE INDEX ON transactions(user_id, created_at DESC);
 CREATE TABLE topup_requests (
   id BIGSERIAL PRIMARY KEY,
@@ -103,3 +109,15 @@ CREATE TABLE leaderboard_snapshot (
   payload JSONB NOT NULL DEFAULT '[]',
   taken_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- M1.1 upgrade safety for existing databases
+DO $$ BEGIN
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS client_order_id UUID;
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS request_hash TEXT;
+  ALTER TABLE transactions ADD COLUMN IF NOT EXISTS response JSONB;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_transactions_user_client_order') THEN
+    ALTER TABLE transactions ADD CONSTRAINT uq_transactions_user_client_order UNIQUE (user_id, client_order_id);
+  END IF;
+END $$;
+
+-- test

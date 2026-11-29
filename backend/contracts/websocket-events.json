@@ -1,0 +1,60 @@
+{
+  "events": [
+    {
+      "direction": "client_to_server",
+      "name": "ping",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/PingPayload"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "pong",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/PongPayload"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "tick",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/TickFrame"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "CASH_TOPUP",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/CashTopUpPayload"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "ALERT",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/Alert"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "MARKET_STATUS",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/MarketStatusPayload"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "ERA_SHOCK",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/EraShockPayload"
+      }
+    },
+    {
+      "direction": "server_to_client",
+      "name": "ACCOUNT_UPDATE",
+      "payload": {
+        "$ref": "openapi.json#/components/schemas/AccountUpdatePayload"
+      }
+    }
+  ]
+}

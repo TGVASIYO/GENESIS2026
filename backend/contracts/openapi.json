@@ -1,0 +1,854 @@
+{
+  "components": {
+    "schemas": {
+      "AccountUpdatePayload": {
+        "properties": {
+          "is_frozen": {
+            "title": "Is Frozen",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "ACCOUNT_UPDATE",
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "type",
+          "wallet",
+          "is_frozen"
+        ],
+        "title": "AccountUpdatePayload",
+        "type": "object"
+      },
+      "AdminAlertRequest": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warn",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "severity"
+        ],
+        "title": "AdminAlertRequest",
+        "type": "object"
+      },
+      "Alert": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warn",
+              "critical"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "message",
+          "severity",
+          "ts"
+        ],
+        "title": "Alert",
+        "type": "object"
+      },
+      "ApiError": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ApiErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ApiError",
+        "type": "object"
+      },
+      "ApiErrorBody": {
+        "description": "Error body shape.\n\n`retry_after_ms` is optional for validation only. The omit-vs-null wire\nbehavior is UNRESOLVED; Pydantic's incidental default (currently emitting\nnull when absent) is not a chosen contract and is not asserted by tests.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "retry_after_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Retry After Ms"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ApiErrorBody",
+        "type": "object"
+      },
+      "BootstrapResponse": {
+        "properties": {
+          "candles": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "items": {
+                  "$ref": "#/components/schemas/Candle"
+                },
+                "type": "array"
+              },
+              "propertyNames": {
+                "enum": [
+                  "5s",
+                  "15s",
+                  "1m"
+                ]
+              },
+              "type": "object"
+            },
+            "title": "Candles",
+            "type": "object"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/Holding"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "news": {
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            },
+            "title": "News",
+            "type": "array"
+          },
+          "server_time": {
+            "title": "Server Time",
+            "type": "integer"
+          },
+          "tick": {
+            "$ref": "#/components/schemas/TickFrame"
+          },
+          "user": {
+            "$ref": "#/components/schemas/BootstrapUser"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "server_time",
+          "user",
+          "wallet",
+          "holdings",
+          "tick",
+          "candles",
+          "news"
+        ],
+        "title": "BootstrapResponse",
+        "type": "object"
+      },
+      "BootstrapUser": {
+        "description": "Nested user object defined inline by Section 8.2.",
+        "properties": {
+          "is_frozen": {
+            "title": "Is Frozen",
+            "type": "boolean"
+          },
+          "reg_no": {
+            "title": "Reg No",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "reg_no",
+          "is_frozen"
+        ],
+        "title": "BootstrapUser",
+        "type": "object"
+      },
+      "Candle": {
+        "properties": {
+          "c": {
+            "title": "C",
+            "type": "number"
+          },
+          "h": {
+            "title": "H",
+            "type": "number"
+          },
+          "l": {
+            "title": "L",
+            "type": "number"
+          },
+          "o": {
+            "title": "O",
+            "type": "number"
+          },
+          "t": {
+            "title": "T",
+            "type": "integer"
+          },
+          "v": {
+            "title": "V",
+            "type": "number"
+          }
+        },
+        "required": [
+          "t",
+          "o",
+          "h",
+          "l",
+          "c",
+          "v"
+        ],
+        "title": "Candle",
+        "type": "object"
+      },
+      "CashTopUpPayload": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "type": {
+            "const": "CASH_TOPUP",
+            "title": "Type",
+            "type": "string"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "type",
+          "amount",
+          "wallet"
+        ],
+        "title": "CashTopUpPayload",
+        "type": "object"
+      },
+      "EraRequest": {
+        "properties": {
+          "era_id": {
+            "title": "Era Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "era_id"
+        ],
+        "title": "EraRequest",
+        "type": "object"
+      },
+      "EraShockPayload": {
+        "properties": {
+          "era_id": {
+            "title": "Era Id",
+            "type": "string"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "type": {
+            "const": "ERA_SHOCK",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "era_id",
+          "name",
+          "headline",
+          "ts"
+        ],
+        "title": "EraShockPayload",
+        "type": "object"
+      },
+      "Holding": {
+        "properties": {
+          "avg_entry_price": {
+            "title": "Avg Entry Price",
+            "type": "number"
+          },
+          "market_price": {
+            "title": "Market Price",
+            "type": "number"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "LONG",
+              "SHORT"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "unrealized_pnl": {
+            "title": "Unrealized Pnl",
+            "type": "number"
+          },
+          "unrealized_pnl_pct": {
+            "title": "Unrealized Pnl Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "symbol",
+          "type",
+          "qty",
+          "avg_entry_price",
+          "market_price",
+          "unrealized_pnl",
+          "unrealized_pnl_pct"
+        ],
+        "title": "Holding",
+        "type": "object"
+      },
+      "JitterRequest": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "JitterRequest",
+        "type": "object"
+      },
+      "LoginRequest": {
+        "properties": {
+          "credential": {
+            "title": "Credential",
+            "type": "string"
+          },
+          "reg_no": {
+            "title": "Reg No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reg_no",
+          "credential"
+        ],
+        "title": "LoginRequest",
+        "type": "object"
+      },
+      "LoginResponse": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "token_type": {
+            "const": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type"
+        ],
+        "title": "LoginResponse",
+        "type": "object"
+      },
+      "MarketStatusPayload": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "MARKET_STATUS",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "paused"
+        ],
+        "title": "MarketStatusPayload",
+        "type": "object"
+      },
+      "OrderRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "SHORT",
+              "COVER"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "client_order_id": {
+            "format": "uuid",
+            "title": "Client Order Id",
+            "type": "string"
+          },
+          "qty": {
+            "exclusiveMinimum": 0,
+            "title": "Qty",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_order_id",
+          "symbol",
+          "action",
+          "qty"
+        ],
+        "title": "OrderRequest",
+        "type": "object"
+      },
+      "OrderResult": {
+        "properties": {
+          "action": {
+            "enum": [
+              "BUY",
+              "SELL",
+              "SHORT",
+              "COVER"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "client_order_id": {
+            "format": "uuid",
+            "title": "Client Order Id",
+            "type": "string"
+          },
+          "exec_price": {
+            "title": "Exec Price",
+            "type": "number"
+          },
+          "holding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Holding"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "impact_pct": {
+            "title": "Impact Pct",
+            "type": "number"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "FILLED",
+            "title": "Status",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "wallet": {
+            "$ref": "#/components/schemas/Wallet"
+          }
+        },
+        "required": [
+          "order_id",
+          "client_order_id",
+          "status",
+          "replayed",
+          "symbol",
+          "action",
+          "qty",
+          "exec_price",
+          "impact_pct",
+          "ts",
+          "wallet",
+          "holding"
+        ],
+        "title": "OrderResult",
+        "type": "object"
+      },
+      "PingPayload": {
+        "properties": {
+          "type": {
+            "const": "ping",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "PingPayload",
+        "type": "object"
+      },
+      "PongPayload": {
+        "properties": {
+          "type": {
+            "const": "pong",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "PongPayload",
+        "type": "object"
+      },
+      "PriceOverrideRequest": {
+        "properties": {
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "price"
+        ],
+        "title": "PriceOverrideRequest",
+        "type": "object"
+      },
+      "SlipPreview": {
+        "properties": {
+          "buying_power": {
+            "title": "Buying Power",
+            "type": "number"
+          },
+          "est_exec_price": {
+            "title": "Est Exec Price",
+            "type": "number"
+          },
+          "impact_pct": {
+            "title": "Impact Pct",
+            "type": "number"
+          },
+          "required_margin": {
+            "title": "Required Margin",
+            "type": "number"
+          }
+        },
+        "required": [
+          "est_exec_price",
+          "impact_pct",
+          "required_margin",
+          "buying_power"
+        ],
+        "title": "SlipPreview",
+        "type": "object"
+      },
+      "StockTick": {
+        "properties": {
+          "buy_vol_30s": {
+            "title": "Buy Vol 30S",
+            "type": "number"
+          },
+          "chg_pct": {
+            "title": "Chg Pct",
+            "type": "number"
+          },
+          "impact_pct": {
+            "title": "Impact Pct",
+            "type": "number"
+          },
+          "p": {
+            "title": "P",
+            "type": "number"
+          },
+          "sell_vol_30s": {
+            "title": "Sell Vol 30S",
+            "type": "number"
+          },
+          "vol": {
+            "title": "Vol",
+            "type": "number"
+          }
+        },
+        "required": [
+          "p",
+          "chg_pct",
+          "vol",
+          "buy_vol_30s",
+          "sell_vol_30s",
+          "impact_pct"
+        ],
+        "title": "StockTick",
+        "type": "object"
+      },
+      "TickFrame": {
+        "properties": {
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "stocks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StockTick"
+            },
+            "title": "Stocks",
+            "type": "object"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "type": {
+            "const": "tick",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "seq",
+          "ts",
+          "paused",
+          "stocks"
+        ],
+        "title": "TickFrame",
+        "type": "object"
+      },
+      "TopUpRequest": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "number"
+          },
+          "reg_no": {
+            "title": "Reg No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reg_no",
+          "amount"
+        ],
+        "title": "TopUpRequest",
+        "type": "object"
+      },
+      "TradingPauseRequest": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          }
+        },
+        "title": "TradingPauseRequest",
+        "type": "object"
+      },
+      "TradingResumeRequest": {
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message"
+          }
+        },
+        "title": "TradingResumeRequest",
+        "type": "object"
+      },
+      "UserFreezeRequest": {
+        "properties": {
+          "frozen": {
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "reg_no": {
+            "title": "Reg No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reg_no",
+          "frozen"
+        ],
+        "title": "UserFreezeRequest",
+        "type": "object"
+      },
+      "Wallet": {
+        "properties": {
+          "buying_power": {
+            "title": "Buying Power",
+            "type": "number"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "number"
+          },
+          "locked_collateral": {
+            "title": "Locked Collateral",
+            "type": "number"
+          },
+          "net_worth": {
+            "title": "Net Worth",
+            "type": "number"
+          },
+          "unrealized_pnl": {
+            "title": "Unrealized Pnl",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cash",
+          "locked_collateral",
+          "unrealized_pnl",
+          "net_worth",
+          "buying_power"
+        ],
+        "title": "Wallet",
+        "type": "object"
+      },
+      "WhaleRequest": {
+        "properties": {
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "side": {
+            "enum": [
+              "BUY",
+              "SELL"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "side",
+          "qty"
+        ],
+        "title": "WhaleRequest",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "GENESIS 2026 M0 Contracts",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {}
+}

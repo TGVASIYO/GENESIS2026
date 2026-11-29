@@ -1,7 +1,10 @@
 """Atomic dealer execution and portfolio accounting."""
 from collections import deque
 import time
-import uuid
+import hashlib
+import json
+...
+from asyncpg.exceptions import UniqueViolationError
 from fastapi import HTTPException
 from ..state import app_state
 from ..core.config import settings
@@ -35,7 +38,7 @@ async def _portfolio_value(conn, user_id):
     return wallet, net_worth(wallet["balance"], wallet["collateral_locked"], longs, shorts)
 
 
-async def place_order(conn, user_id: str, company_id: str, action: str, qty: int) -> dict:
+async def place_order(conn, user_id: str, company_id: str, action: str, qty: int, client_order_id: str | None = None, request_hash: str | None = None) -> dict:
     if not app_state.market_open:
         raise HTTPException(423, "Market is paused")
     if qty <= 0:
@@ -47,6 +50,18 @@ async def place_order(conn, user_id: str, company_id: str, action: str, qty: int
     async with app_state.trade_lock:
         async with conn.transaction():
             wallet = await conn.fetchrow("SELECT * FROM wallets WHERE user_id=$1 FOR UPDATE", user_id)
+            if client_order_id is not None:
+                existing = await conn.fetchrow(
+                    "SELECT request_hash, response FROM transactions WHERE user_id=$1 AND client_order_id=$2",
+                    user_id, client_order_id,
+                )
+                if existing is not None:
+                    if existing["request_hash"] != request_hash:
+                        raise HTTPException(409, "ORDER_PAYLOAD_MISMATCH")
+                    if existing["response"] is not None:
+                        cached = dict(existing["response"])
+                        cached["replayed"] = True
+                        return cached
             if not wallet:
                 raise HTTPException(409, "Wallet has not been created")
             long_pos = await _position(conn, user_id, company_id, "LONG")
@@ -114,8 +129,48 @@ async def place_order(conn, user_id: str, company_id: str, action: str, qty: int
             else:
                 raise HTTPException(422, "Invalid order action")
 
-            await conn.execute("INSERT INTO transactions(user_id,company_id,side,quantity,price,realized_pnl) VALUES($1,$2,$3,$4,$5,$6)", user_id, company_id, action, qty, price, realized)
-    return {"status": "FILLED", "symbol": symbol, "action": action, "quantity": qty, "price": price, "total": amount, "realized_pnl": realized}
+            wallet_snapshot = await _wallet_snapshot(conn, user_id)
+            pos_side = "LONG" if action in ("BUY", "SELL") else "SHORT"
+            pos_row = await conn.fetchrow(
+                "SELECT quantity, avg_entry_price FROM holdings WHERE user_id=$1 AND company_id=$2 AND side=$3",
+                user_id, company_id, pos_side,
+            )
+            holding = None
+            if pos_row:
+                h_qty = int(pos_row["quantity"])
+                entry = float(pos_row["avg_entry_price"])
+                upnl = round(h_qty * (price - entry if pos_side == "LONG" else entry - price), 2)
+                upnl_pct = round((upnl / (h_qty * entry)) * 100, 2) if entry > 0 else 0.0
+                holding = {
+                    "symbol": symbol,
+                    "type": pos_side,
+                    "qty": h_qty,
+                    "avg_entry_price": entry,
+                    "market_price": price,
+                    "unrealized_pnl": upnl,
+                    "unrealized_pnl_pct": upnl_pct,
+                }
+            result = {
+                "order_id": str(uuid.uuid4()),
+                "client_order_id": str(client_order_id) if client_order_id is not None else None,
+                "status": "FILLED",
+                "replayed": False,
+                "symbol": symbol,
+                "action": action,
+                "qty": qty,
+                "exec_price": price,
+                "impact_pct": 0.0,
+                "ts": int(time.time() * 1000),
+                "wallet": wallet_snapshot,
+                "holding": holding,
+                "realized_pnl": realized,
+                "total": amount,
+            }
+            await conn.execute(
+                "INSERT INTO transactions(user_id,company_id,side,quantity,price,realized_pnl,client_order_id,request_hash,response) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)",
+                user_id, company_id, action, qty, price, realized, client_order_id, request_hash, json.dumps(result),
+            )
+    return result
 
 
 async def forced_cover_scan(pool):
@@ -224,6 +279,12 @@ async def place_order_v1(conn, user_id: str, client_order_id: str, symbol: str, 
 
     uid = str(user_id)
     cid = str(client_order_id)
+
+    request_hash = hashlib.sha256(
+        json.dumps({"symbol": symbol, "action": action, "qty": qty}, sort_keys=True).encode()
+    ).hexdigest()
+
+    existing = None  # idempotency is checked after wallet lock in place_order
     key = (uid, cid)
 
     if key in _in_flight:
@@ -238,43 +299,20 @@ async def place_order_v1(conn, user_id: str, client_order_id: str, symbol: str, 
     _in_flight.add(key)
     try:
         company_id = _company_id_by_symbol(symbol)
-        fill = await place_order(conn, user_id, company_id, action, qty)
-        wallet_snapshot = await _wallet_snapshot(conn, user_id)
-        pos_side = "LONG" if action in ("BUY", "SELL") else "SHORT"
-        pos_row = await conn.fetchrow(
-            "SELECT quantity, avg_entry_price FROM holdings WHERE user_id=$1 AND company_id=$2 AND side=$3",
-            user_id, company_id, pos_side,
-        )
-        price = fill["price"]
-        holding = None
-        if pos_row:
-            h_qty = int(pos_row["quantity"])
-            entry = float(pos_row["avg_entry_price"])
-            upnl = round(h_qty * (price - entry if pos_side == "LONG" else entry - price), 2)
-            upnl_pct = round((upnl / (h_qty * entry)) * 100, 2) if entry > 0 else 0.0
-            holding = {
-                "symbol": symbol,
-                "type": pos_side,
-                "qty": h_qty,
-                "avg_entry_price": entry,
-                "market_price": price,
-                "unrealized_pnl": upnl,
-                "unrealized_pnl_pct": upnl_pct,
-            }
-        result = {
-            "order_id": str(uuid.uuid4()),
-            "client_order_id": cid,
-            "status": "FILLED",
-            "replayed": False,
-            "symbol": symbol,
-            "action": action,
-            "qty": qty,
-            "exec_price": price,
-            "impact_pct": 0.0,
-            "ts": int(time.time() * 1000),
-            "wallet": wallet_snapshot,
-            "holding": holding,
-        }
+        try:
+            fill = await place_order(conn, user_id, company_id, action, qty, client_order_id=cid, request_hash=request_hash)
+        except UniqueViolationError:
+            existing = await conn.fetchrow(
+                "SELECT request_hash, response FROM transactions WHERE user_id=$1 AND client_order_id=$2",
+                user_id, cid,
+            )
+            if existing is None or existing["request_hash"] != request_hash:
+                raise HTTPException(409, "ORDER_PAYLOAD_MISMATCH")
+            if existing["response"] is not None:
+                cached = dict(existing["response"])
+                cached["replayed"] = True
+                return cached
+            raise HTTPException(409, "ORDER_IN_PROGRESS")
         _idempotency_store[key] = result
         return result
     finally:

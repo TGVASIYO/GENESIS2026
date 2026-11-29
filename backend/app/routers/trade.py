@@ -2,7 +2,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Literal
-from ..core import db
+from ..schemas.orders import SlipPreview
 from ..core.security import require_participant
 from ..services import trading
 from ..state import app_state
@@ -34,7 +34,7 @@ async def orders_v1(body: OrderRequest, user=Depends(require_participant)):
         return await trading.place_order_v1(conn, user["sub"], str(body.client_order_id), body.symbol, body.action, body.qty)
 
 
-@router.post("/orders/preview")
+@router.post("/orders/preview", response_model=SlipPreview)
 async def orders_preview(body: OrderPreviewRequest, user=Depends(require_participant)):
     async with db.pool.acquire() as conn:
         return await trading.preview_order(conn, user["sub"], body.symbol, body.action, body.qty)
