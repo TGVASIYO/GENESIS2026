@@ -1,7 +1,16 @@
 """Atomic dealer execution and portfolio accounting."""
+from collections import deque
+import time
+import uuid
 from fastapi import HTTPException
 from ..state import app_state
 from ..core.config import settings
+
+# Single-process guards (mandatory uvicorn --workers 1)
+_in_flight: set[tuple[str, str]] = set()
+_idempotency_store: dict[tuple[str, str], dict] = {}
+_user_order_timestamps: dict[str, deque[float]] = {}
+_MAX_ORDERS_PER_SEC = 2
 
 
 def net_worth(cash, collateral, longs, shorts) -> float:
@@ -127,3 +136,146 @@ async def forced_cover_scan(pool):
                     await conn.execute("DELETE FROM holdings WHERE id=$1", row["id"])
                     await conn.execute("UPDATE wallets SET balance=balance+$1,collateral_locked=collateral_locked-$2,updated_at=NOW() WHERE user_id=$3", payout, released, row["user_id"])
                     await conn.execute("INSERT INTO transactions(user_id,company_id,side,quantity,price,realized_pnl,forced) VALUES($1,$2,'COVER',$3,$4,$5,TRUE)", row["user_id"], row["company_id"], qty, price, pnl)
+
+
+def _company_id_by_symbol(symbol: str) -> str:
+    for cid, sym in app_state.symbol_by_company.items():
+        if sym == symbol:
+            return cid
+    raise HTTPException(404, f"Unknown symbol: {symbol}")
+
+
+def _enforce_rate_limit(user_id: str) -> None:
+    """Allow at most 2 orders/s per user_id."""
+    now = time.monotonic()
+    uid = str(user_id)
+    window = _user_order_timestamps.setdefault(uid, deque())
+    while window and now - window[0] >= 1.0:
+        window.popleft()
+    if len(window) >= _MAX_ORDERS_PER_SEC:
+        retry_after_ms = max(1, int((1.0 - (now - window[0])) * 1000))
+        raise HTTPException(
+            status_code=429,
+            detail="RATE_LIMITED",
+            headers={"Retry-After": str(max(1, (retry_after_ms + 999) // 1000))},
+        )
+    window.append(now)
+
+
+async def preview_order(conn, user_id: str, symbol: str, action: str, qty: int) -> dict:
+    """Return SlipPreview without mutating DB or RAM state."""
+    if qty <= 0:
+        raise HTTPException(422, "Quantity must be greater than zero")
+    if symbol not in app_state.prices:
+        raise HTTPException(404, f"Unknown symbol: {symbol}")
+    price = round(float(app_state.prices[symbol]), 2)
+    wallet = await conn.fetchrow("SELECT balance FROM wallets WHERE user_id=$1", user_id)
+    if not wallet:
+        raise HTTPException(409, "Wallet has not been created")
+    required_margin = round(qty * price, 2) if action in ("BUY", "SHORT") else 0.0
+    return {
+        "est_exec_price": price,
+        "impact_pct": 0.0,
+        "required_margin": required_margin,
+        "buying_power": round(float(wallet["balance"]), 2),
+    }
+
+
+async def _wallet_snapshot(conn, user_id) -> dict:
+    """Compute server-authoritative wallet snapshot including total unrealized P&L."""
+    wallet_row = await conn.fetchrow("SELECT * FROM wallets WHERE user_id=$1", user_id)
+    rows = await conn.fetch(
+        "SELECT h.side,h.quantity,h.avg_entry_price,c.symbol "
+        "FROM holdings h JOIN companies c ON c.id=h.company_id WHERE h.user_id=$1",
+        user_id,
+    )
+    longs, shorts = [], []
+    unrealized = 0.0
+    for r in rows:
+        price = float(app_state.prices.get(r["symbol"], float(r["avg_entry_price"])))
+        qty = int(r["quantity"])
+        entry = float(r["avg_entry_price"])
+        if r["side"] == "LONG":
+            longs.append((qty, price))
+            unrealized += qty * (price - entry)
+        else:
+            shorts.append((qty, price))
+            unrealized += qty * (entry - price)
+    cash = round(float(wallet_row["balance"]), 2)
+    locked = round(float(wallet_row["collateral_locked"]), 2)
+    worth = round(net_worth(cash, locked, longs, shorts), 2)
+    return {
+        "cash": cash,
+        "locked_collateral": locked,
+        "unrealized_pnl": round(unrealized, 2),
+        "net_worth": worth,
+        "buying_power": cash,
+    }
+
+
+async def place_order_v1(conn, user_id: str, client_order_id: str, symbol: str, action: str, qty: int) -> dict:
+    """Gate, idempotency, atomic execution and fresh wallet snapshot for POST /api/v1/orders."""
+    profile = await conn.fetchrow("SELECT status FROM profiles WHERE id=$1", user_id)
+    if profile is not None and profile["status"] != "ACTIVE":
+        raise HTTPException(403, "USER_FROZEN")
+
+    if not app_state.market_open:
+        raise HTTPException(503, "Market Temporarily Paused")
+
+    uid = str(user_id)
+    cid = str(client_order_id)
+    key = (uid, cid)
+
+    if key in _in_flight:
+        raise HTTPException(409, "ORDER_IN_PROGRESS")
+    if key in _idempotency_store:
+        cached = dict(_idempotency_store[key])
+        cached["replayed"] = True
+        return cached
+
+    _enforce_rate_limit(uid)
+
+    _in_flight.add(key)
+    try:
+        company_id = _company_id_by_symbol(symbol)
+        fill = await place_order(conn, user_id, company_id, action, qty)
+        wallet_snapshot = await _wallet_snapshot(conn, user_id)
+        pos_side = "LONG" if action in ("BUY", "SELL") else "SHORT"
+        pos_row = await conn.fetchrow(
+            "SELECT quantity, avg_entry_price FROM holdings WHERE user_id=$1 AND company_id=$2 AND side=$3",
+            user_id, company_id, pos_side,
+        )
+        price = fill["price"]
+        holding = None
+        if pos_row:
+            h_qty = int(pos_row["quantity"])
+            entry = float(pos_row["avg_entry_price"])
+            upnl = round(h_qty * (price - entry if pos_side == "LONG" else entry - price), 2)
+            upnl_pct = round((upnl / (h_qty * entry)) * 100, 2) if entry > 0 else 0.0
+            holding = {
+                "symbol": symbol,
+                "type": pos_side,
+                "qty": h_qty,
+                "avg_entry_price": entry,
+                "market_price": price,
+                "unrealized_pnl": upnl,
+                "unrealized_pnl_pct": upnl_pct,
+            }
+        result = {
+            "order_id": str(uuid.uuid4()),
+            "client_order_id": cid,
+            "status": "FILLED",
+            "replayed": False,
+            "symbol": symbol,
+            "action": action,
+            "qty": qty,
+            "exec_price": price,
+            "impact_pct": 0.0,
+            "ts": int(time.time() * 1000),
+            "wallet": wallet_snapshot,
+            "holding": holding,
+        }
+        _idempotency_store[key] = result
+        return result
+    finally:
+        _in_flight.discard(key)

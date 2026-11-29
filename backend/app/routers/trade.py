@@ -1,3 +1,4 @@
+from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Literal
@@ -12,6 +13,31 @@ class OrderIn(BaseModel):
     company_id: str
     action: Literal["BUY", "SELL", "SHORT", "COVER"]
     qty: int
+
+
+class OrderRequest(BaseModel):
+    client_order_id: UUID
+    symbol: str
+    action: Literal["BUY", "SELL", "SHORT", "COVER"]
+    qty: int
+
+
+class OrderPreviewRequest(BaseModel):
+    symbol: str
+    action: Literal["BUY", "SELL", "SHORT", "COVER"]
+    qty: int
+
+
+@router.post("/orders")
+async def orders_v1(body: OrderRequest, user=Depends(require_participant)):
+    async with db.pool.acquire() as conn:
+        return await trading.place_order_v1(conn, user["sub"], str(body.client_order_id), body.symbol, body.action, body.qty)
+
+
+@router.post("/orders/preview")
+async def orders_preview(body: OrderPreviewRequest, user=Depends(require_participant)):
+    async with db.pool.acquire() as conn:
+        return await trading.preview_order(conn, user["sub"], body.symbol, body.action, body.qty)
 
 @router.post("/trade/order")
 async def order(body: OrderIn, user=Depends(require_participant)):
