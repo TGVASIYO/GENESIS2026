@@ -212,3 +212,36 @@ async def set_frozen(conn, admin_id, reg_no: str, frozen: bool):
         "is_frozen": frozen,
         "wallet": snapshot,
     }
+
+class WalletService:
+    """Public M3 wallet interface for other backend modules."""
+
+    @staticmethod
+    async def top_up(conn, admin_id, reg_no: str, amount: float):
+        return await top_up(conn, admin_id, reg_no, amount)
+
+    @staticmethod
+    async def correct_balance(
+        conn,
+        admin_id,
+        reg_no: str,
+        reason: str,
+        new_cash: float | None = None,
+        delta: float | None = None,
+    ):
+        return await correct_balance(
+            conn,
+            admin_id,
+            reg_no,
+            reason,
+            new_cash=new_cash,
+            delta=delta,
+        )
+
+    @staticmethod
+    async def set_frozen(conn, admin_id, reg_no: str, frozen: bool):
+        return await set_frozen(conn, admin_id, reg_no, frozen)
+
+    @staticmethod
+    async def snapshot(conn, user_id):
+        return await _wallet_snapshot(conn, user_id)
