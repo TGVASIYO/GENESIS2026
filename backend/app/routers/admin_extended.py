@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 import json
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ..core import db
 from ..core.security import require_admin
@@ -18,6 +18,17 @@ from ..state import app_state
 
 class AdminAlertRequest(BaseModel):
     message: str = Field(min_length=1, max_length=500)
+    severity: str = Field(default="INFO")
+
+    @field_validator("severity")
+    @classmethod
+    def validate_severity(cls, value):
+        value = value.upper()
+        if value not in {"INFO", "WARNING", "CRITICAL"}:
+            raise ValueError("Severity must be INFO, WARNING, or CRITICAL")
+        return value
+
+
 router = APIRouter(
     prefix="/api/v1/admin",
     tags=["M7 Admin"],
@@ -240,13 +251,18 @@ async def search_audit_logs(
         )
 
     return [dict(row) for row in rows]
-
 @router.post("/alerts", dependencies=[Depends(require_m7_admin)])
-async def create_admin_alert(request: AdminAlertRequest, admin=Depends(require_m7_admin)):
+async def create_admin_alert(
+    request: AdminAlertRequest,
+    admin=Depends(require_m7_admin),
+):
     message = request.message.strip()
 
     if not message:
-        raise HTTPException(status_code=422, detail="Alert message cannot be empty")
+        raise HTTPException(
+            status_code=422,
+            detail="Alert message cannot be empty",
+        )
 
     async with db.pool.acquire() as conn:
         async with conn.transaction():
@@ -257,11 +273,21 @@ async def create_admin_alert(request: AdminAlertRequest, admin=Depends(require_m
                 """,
                 admin["sub"],
                 "ADMIN_ALERT",
-                json.dumps({"message": message}),
+                json.dumps({
+                    "message": message,
+                    "severity": request.severity,
+                }),
             )
+
+    await ws_manager.broadcast({
+        "type": "ALERT",
+        "message": message,
+        "severity": request.severity,
+    })
 
     return {
         "success": True,
         "message": message,
-        "notification_status": "pending_broadcaster_integration",
+        "severity": request.severity,
+        "notification_status": "broadcast_sent",
     }
