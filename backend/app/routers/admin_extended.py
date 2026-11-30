@@ -6,6 +6,7 @@ import os
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from ..services import scenarios
 from ..schemas.admin import WhaleRequest
 import json
 from pydantic import BaseModel, Field, field_validator
@@ -415,4 +416,84 @@ async def create_admin_alert(
         "message": message,
         "severity": request.severity,
         "notification_status": "broadcast_sent",
+    }
+
+@router.post("/pause", dependencies=[Depends(require_m7_admin)])
+async def pause_market(admin=Depends(require_m7_admin)):
+    app_state.market_open = False
+
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE market_settings SET is_market_open=FALSE WHERE id=1"
+        )
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "MARKET_PAUSED",
+            json.dumps({"market_open": False}),
+        )
+
+    await ws_manager.broadcast({
+        "type": "MARKET_STATUS",
+        "open": False,
+    })
+
+    return {"success": True, "paused": True}
+
+
+@router.post("/resume", dependencies=[Depends(require_m7_admin)])
+async def resume_market(admin=Depends(require_m7_admin)):
+    app_state.market_open = True
+
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            "UPDATE market_settings SET is_market_open=TRUE WHERE id=1"
+        )
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "MARKET_RESUMED",
+            json.dumps({"market_open": True}),
+        )
+
+    await ws_manager.broadcast({
+        "type": "MARKET_STATUS",
+        "open": True,
+    })
+
+    return {"success": True, "paused": False}
+
+class EraTriggerRequest(BaseModel):
+    era_id: str = Field(min_length=1)
+
+
+@router.post("/era", dependencies=[Depends(require_m7_admin)])
+async def trigger_era(request: EraTriggerRequest, admin=Depends(require_m7_admin)):
+    async with db.pool.acquire() as conn:
+        await scenarios.execute_era(
+            conn,
+            request.era_id,
+            admin["sub"],
+            db.pool,
+        )
+
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "ERA_TRIGGERED",
+            json.dumps({"era_id": request.era_id}),
+        )
+
+    return {
+        "success": True,
+        "era_id": request.era_id,
     }
