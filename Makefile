@@ -5,7 +5,7 @@ down:
 logs:
 	docker compose logs -f backend
 test:
-	cd backend && pytest -q
+	cd backend && python -m pytest -q
 seed:
 	docker compose exec backend python -m app.seed
 contracts-check:
@@ -13,6 +13,6 @@ contracts-check:
 contracts-generate:
 	cd frontend && npm run generate:contracts
 contract-test:
-	cd backend && pytest tests/contract -q
+	cd backend && python -m pytest tests/contract -q
 
 .PHONY: up down logs test seed contracts-check contracts-generate contract-test
