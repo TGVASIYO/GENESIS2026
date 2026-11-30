@@ -13,10 +13,25 @@ def next_price(price: float, anchor: float, sigma: float, k: float = 0.15) -> fl
     return max(settings.price_floor, round(price + dp, 2))
 
 async def _tick_once(pool):
-    if not app_state.ticks_enabled or not app_state.prices: return
+    if not app_state.ticks_enabled or not app_state.prices:
+        return
+
+    if not app_state.jitter_enabled:
+        await forced_cover_scan(pool)
+        return
+
     for sym in app_state.prices:
-        app_state.prices[sym] = next_price(app_state.prices[sym], app_state.anchors[sym], app_state.sigma[sym])
-    await ws_manager.broadcast({"type": "PRICE_UPDATE", "prices": app_state.prices})
+        app_state.prices[sym] = next_price(
+            app_state.prices[sym],
+            app_state.anchors[sym],
+            app_state.sigma[sym],
+        )
+
+    await ws_manager.broadcast({
+        "type": "PRICE_UPDATE",
+        "prices": app_state.prices,
+    })
+
     await forced_cover_scan(pool)
 
 async def supervisor(pool):

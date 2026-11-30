@@ -29,6 +29,25 @@ class AdminAlertRequest(BaseModel):
         return value
 
 
+class JitterRequest(BaseModel):
+    enabled: bool
+
+class PriceOverrideRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    price: float = Field(gt=0)
+class WhaleRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=20)
+    side: str
+    qty: int = Field(gt=0)
+
+    @field_validator("side")
+    @classmethod
+    def validate_side(cls, value):
+        value = value.upper()
+        if value not in {"BUY", "SELL"}:
+            raise ValueError("Side must be BUY or SELL")
+        return value
+
 router = APIRouter(
     prefix="/api/v1/admin",
     tags=["M7 Admin"],
@@ -251,6 +270,42 @@ async def search_audit_logs(
         )
 
     return [dict(row) for row in rows]
+@router.post("/price-override", dependencies=[Depends(require_m7_admin)])
+async def override_price(
+    request: PriceOverrideRequest,
+    admin=Depends(require_m7_admin),
+):
+    symbol = request.symbol.strip().upper()
+
+    if symbol not in app_state.prices:
+        raise HTTPException(status_code=404, detail="Unknown stock symbol")
+
+    async with app_state.trade_lock:
+        app_state.prices[symbol] = round(request.price, 2)
+
+    await ws_manager.broadcast({
+        "type": "PRICE_UPDATE",
+        "prices": {symbol: app_state.prices[symbol]},
+    })
+
+    return {
+        "success": True,
+        "symbol": symbol,
+        "price": app_state.prices[symbol],
+    }
+@router.post("/jitter", dependencies=[Depends(require_m7_admin)])
+async def toggle_jitter(request: JitterRequest, admin=Depends(require_m7_admin)):
+    app_state.jitter_enabled = request.enabled
+
+    await ws_manager.broadcast({
+        "type": "MARKET_STATUS",
+        "jitter_enabled": app_state.jitter_enabled,
+    })
+
+    return {
+        "success": True,
+        "jitter_enabled": app_state.jitter_enabled,
+    }
 @router.post("/alerts", dependencies=[Depends(require_m7_admin)])
 async def create_admin_alert(
     request: AdminAlertRequest,
