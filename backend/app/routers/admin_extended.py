@@ -291,6 +291,21 @@ async def inject_whale(
     async with app_state.trade_lock:
         app_state.whale_events.append(event)
 
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "WHALE_INJECTION",
+            json.dumps({
+                "symbol": symbol,
+                "side": request.side,
+                "qty": request.qty,
+            }),
+        )
+
     await ws_manager.broadcast({
         "type": "WHALE_INJECTED",
         "symbol": symbol,
@@ -316,6 +331,17 @@ async def override_price(
     async with app_state.trade_lock:
         app_state.prices[symbol] = round(request.price, 2)
 
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "PRICE_OVERRIDE",
+            json.dumps({"symbol": symbol, "price": app_state.prices[symbol]}),
+        )
+
     await ws_manager.broadcast({
         "type": "PRICE_UPDATE",
         "prices": {symbol: app_state.prices[symbol]},
@@ -329,6 +355,17 @@ async def override_price(
 @router.post("/jitter", dependencies=[Depends(require_m7_admin)])
 async def toggle_jitter(request: JitterRequest, admin=Depends(require_m7_admin)):
     app_state.jitter_enabled = request.enabled
+
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """
+            INSERT INTO audit_log (actor_id, action, detail)
+            VALUES ($1, $2, $3::jsonb)
+            """,
+            admin["sub"],
+            "JITTER_TOGGLE",
+            json.dumps({"enabled": request.enabled}),
+        )
 
     await ws_manager.broadcast({
         "type": "MARKET_STATUS",
