@@ -6,6 +6,7 @@ import os
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from ..schemas.admin import WhaleRequest
 import json
 from pydantic import BaseModel, Field, field_validator
 
@@ -95,7 +96,7 @@ async def telemetry():
             "in_use": pool_size - idle_connections,
         },
         "paused": not market["is_market_open"] if market else not app_state.market_open,
-        "jitter_enabled": None,
+        "jitter_enabled": app_state.jitter_enabled,
     }
 
 
@@ -270,6 +271,38 @@ async def search_audit_logs(
         )
 
     return [dict(row) for row in rows]
+@router.post("/whale", dependencies=[Depends(require_m7_admin)])
+async def inject_whale(
+    request: WhaleRequest,
+    admin=Depends(require_m7_admin),
+):
+    symbol = str(request.symbol).strip().upper()
+
+    if symbol not in app_state.prices:
+        raise HTTPException(status_code=404, detail="Unknown stock symbol")
+
+    event = {
+        "symbol": symbol,
+        "side": request.side,
+        "qty": request.qty,
+        "actor": admin["sub"],
+    }
+
+    async with app_state.trade_lock:
+        app_state.whale_events.append(event)
+
+    await ws_manager.broadcast({
+        "type": "WHALE_INJECTED",
+        "symbol": symbol,
+        "side": request.side,
+        "qty": request.qty,
+    })
+
+    return {
+        "success": True,
+        "message": "Synthetic whale activity registered",
+        "event": event,
+    }
 @router.post("/price-override", dependencies=[Depends(require_m7_admin)])
 async def override_price(
     request: PriceOverrideRequest,

@@ -12,6 +12,7 @@ class AppState:
     market_open: bool = False
     ticks_enabled: bool = True
     jitter_enabled: bool = True
+    whale_events: list = field(default_factory=list)
     leaderboard_frozen: bool = False
     leaderboard_cache: list = field(default_factory=list)     # what participants see
     admin_live: list = field(default_factory=list)            # what admins see
