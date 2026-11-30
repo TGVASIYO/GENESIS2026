@@ -45,7 +45,7 @@ async def telemetry():
 
     async with pool.acquire() as conn:
         market = await conn.fetchrow(
-            "SELECT is_market_open, jitter_enabled FROM market_settings WHERE id=1"
+            "SELECT is_market_open FROM market_settings WHERE id=1"
         )
 
     pool_size = pool.get_size()
@@ -59,7 +59,7 @@ async def telemetry():
             "in_use": pool_size - idle_connections,
         },
         "paused": not market["is_market_open"] if market else not app_state.market_open,
-        "jitter_enabled": market["jitter_enabled"] if market else None,
+        "jitter_enabled": None,
     }
 
 
