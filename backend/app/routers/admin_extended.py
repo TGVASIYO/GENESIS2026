@@ -377,6 +377,7 @@ async def toggle_jitter(request: JitterRequest, admin=Depends(require_m7_admin))
         "success": True,
         "jitter_enabled": app_state.jitter_enabled,
     }
+@router.post("/alert", dependencies=[Depends(require_m7_admin)])
 @router.post("/alerts", dependencies=[Depends(require_m7_admin)])
 async def create_admin_alert(
     request: AdminAlertRequest,
