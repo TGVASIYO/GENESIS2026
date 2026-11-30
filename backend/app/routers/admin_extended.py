@@ -6,12 +6,18 @@ import os
 from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+import json
+from pydantic import BaseModel, Field
+
 from ..core import db
 from ..core.security import require_admin
 from ..services.trading import _wallet_snapshot
 from ..services.ws_manager import ws_manager
 from ..state import app_state
 
+
+class AdminAlertRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=500)
 router = APIRouter(
     prefix="/api/v1/admin",
     tags=["M7 Admin"],
@@ -234,3 +240,28 @@ async def search_audit_logs(
         )
 
     return [dict(row) for row in rows]
+
+@router.post("/alerts", dependencies=[Depends(require_m7_admin)])
+async def create_admin_alert(request: AdminAlertRequest, admin=Depends(require_m7_admin)):
+    message = request.message.strip()
+
+    if not message:
+        raise HTTPException(status_code=422, detail="Alert message cannot be empty")
+
+    async with db.pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO audit_log (actor_id, action, detail)
+                VALUES ($1, $2, $3::jsonb)
+                """,
+                admin["sub"],
+                "ADMIN_ALERT",
+                json.dumps({"message": message}),
+            )
+
+    return {
+        "success": True,
+        "message": message,
+        "notification_status": "pending_broadcaster_integration",
+    }
