@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .core import db
 from .core.config import settings
 from .state import app_state
-from .routers import auth, trade, admin, leaderboard
+from .routers import auth, trade, admin, leaderboard, admin_extended
 from .services.ws_manager import ws_manager
 from .services.tick_engine import supervisor
 from .services.leaderboard import leaderboard_loop
@@ -43,7 +43,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="GENESIS 2026", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins.split(","),
                    allow_methods=["*"], allow_headers=["*"])
-for r in (auth.router, trade.router, admin.router, leaderboard.router): app.include_router(r)
+for r in (auth.router, trade.router, admin.router, leaderboard.router, admin_extended.router):
+    app.include_router(r)
 
 @app.get("/api/health")
 async def health():

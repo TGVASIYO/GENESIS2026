@@ -1,0 +1,207 @@
+
+"""M7 extended admin read endpoints."""
+
+import hmac
+import os
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+
+from ..core import db
+from ..core.security import require_admin
+from ..services.trading import _wallet_snapshot
+from ..services.ws_manager import ws_manager
+from ..state import app_state
+
+router = APIRouter(
+    prefix="/api/v1/admin",
+    tags=["M7 Admin"],
+)
+
+
+async def require_m7_admin(
+    x_admin_secret: str | None = Header(default=None, alias="X-Admin-Secret"),
+    admin=Depends(require_admin),
+):
+    expected = os.getenv("ADMIN_SECRET")
+
+    if not expected:
+        raise HTTPException(
+            status_code=503,
+            detail="ADMIN_SECRET is not configured on the server",
+        )
+
+    if not x_admin_secret or not hmac.compare_digest(x_admin_secret, expected):
+        raise HTTPException(status_code=403, detail="Invalid admin secret")
+
+    return admin
+
+
+@router.get("/telemetry", dependencies=[Depends(require_m7_admin)])
+async def telemetry():
+    pool = db.pool
+
+    if pool is None:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+
+    async with pool.acquire() as conn:
+        market = await conn.fetchrow(
+            "SELECT is_market_open, jitter_enabled FROM market_settings WHERE id=1"
+        )
+
+    pool_size = pool.get_size()
+    idle_connections = pool.get_idle_size()
+
+    return {
+        "active_ws": len(ws_manager.clients),
+        "orders_per_sec": None,
+        "db_pool": {
+            "size": pool_size,
+            "in_use": pool_size - idle_connections,
+        },
+        "paused": not market["is_market_open"] if market else not app_state.market_open,
+        "jitter_enabled": market["jitter_enabled"] if market else None,
+    }
+
+
+@router.get("/exposure", dependencies=[Depends(require_m7_admin)])
+async def exposure():
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT h.side, h.quantity, c.symbol, c.name
+            FROM holdings h
+            JOIN companies c ON c.id = h.company_id
+            """
+        )
+
+        total_cash = await conn.fetchval(
+            "SELECT COALESCE(SUM(balance), 0) FROM wallets"
+        )
+
+    bought = {}
+    shorted = {}
+
+    for row in rows:
+        symbol = row["symbol"]
+        item = bought if row["side"] == "LONG" else shorted
+
+        if symbol not in item:
+            item[symbol] = {
+                "symbol": symbol,
+                "company": row["name"],
+                "quantity": 0,
+                "market_value": 0.0,
+            }
+
+        quantity = int(row["quantity"])
+        price = float(app_state.prices.get(symbol, 0))
+
+        item[symbol]["quantity"] += quantity
+        item[symbol]["market_value"] += quantity * price
+
+    def top_five(items):
+        result = sorted(
+            items.values(),
+            key=lambda item: item["market_value"],
+            reverse=True,
+        )[:5]
+
+        for item in result:
+            item["market_value"] = round(item["market_value"], 2)
+
+        return result
+
+    return {
+        "top5_bought": top_five(bought),
+        "top5_shorted": top_five(shorted),
+        "total_virtual_cash": round(float(total_cash), 2),
+    }
+
+
+@router.get("/leaderboard/overview", dependencies=[Depends(require_m7_admin)])
+async def leaderboard_overview():
+    rankings = app_state.admin_live
+
+    return {
+        "total_participants": len(rankings),
+        "top20": rankings[:20],
+        "bottom20": rankings[-20:],
+    }
+
+
+@router.get("/users/{reg_no}", dependencies=[Depends(require_m7_admin)])
+async def get_user(reg_no: str):
+    async with db.pool.acquire() as conn:
+        profile = await conn.fetchrow(
+            """
+            SELECT id, full_name, reg_number, email, role, status, created_at
+            FROM profiles
+            WHERE reg_number = $1
+            """,
+            reg_no,
+        )
+
+        if not profile:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        wallet = await _wallet_snapshot(conn, profile["id"])
+
+        holdings = await conn.fetch(
+            """
+            SELECT h.side, h.quantity, h.avg_entry_price, c.name, c.symbol
+            FROM holdings h
+            JOIN companies c ON c.id = h.company_id
+            WHERE h.user_id = $1
+            ORDER BY c.symbol
+            """,
+            profile["id"],
+        )
+
+    positions = []
+
+    for row in holdings:
+        symbol = row["symbol"]
+        price = float(
+            app_state.prices.get(symbol, float(row["avg_entry_price"]))
+        )
+
+        positions.append({
+            "company": row["name"],
+            "symbol": symbol,
+            "side": row["side"],
+            "quantity": int(row["quantity"]),
+            "avg_entry_price": float(row["avg_entry_price"]),
+            "current_price": price,
+        })
+
+    return {
+        "profile": dict(profile),
+        "wallet": wallet,
+        "positions": positions,
+    }
+
+
+@router.get("/trades", dependencies=[Depends(require_m7_admin)])
+async def get_trades(
+    reg_no: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT
+                t.id, t.user_id, p.full_name, p.reg_number,
+                t.side, t.quantity, t.price, t.realized_pnl,
+                t.forced, t.created_at, c.symbol
+            FROM transactions t
+            JOIN profiles p ON p.id = t.user_id
+            JOIN companies c ON c.id = t.company_id
+            WHERE ($1::text IS NULL OR p.reg_number = $1)
+            ORDER BY t.created_at DESC, t.id DESC
+            LIMIT $2
+            """,
+            reg_no,
+            limit,
+        )
+
+    return [dict(row) for row in rows]
