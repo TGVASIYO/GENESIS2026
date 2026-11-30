@@ -3,7 +3,7 @@
 
 import hmac
 import os
-
+from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from ..core import db
@@ -201,6 +201,35 @@ async def get_trades(
             LIMIT $2
             """,
             reg_no,
+            limit,
+        )
+
+    return [dict(row) for row in rows]
+
+
+
+
+@router.get("/audit/search", dependencies=[Depends(require_m7_admin)])
+async def search_audit_logs(
+    action: str | None = None,
+    actor_id: UUID | None = None,
+    before_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, actor_id, action, detail, created_at
+            FROM audit_log
+            WHERE ($1::text IS NULL OR action = $1)
+              AND ($2::uuid IS NULL OR actor_id = $2)
+              AND ($3::bigint IS NULL OR id < $3)
+            ORDER BY id DESC
+            LIMIT $4
+            """,
+            action,
+            actor_id,
+            before_id,
             limit,
         )
 
